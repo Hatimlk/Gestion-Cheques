@@ -36,7 +36,7 @@ export function Virements() {
     setLines(lines.map(l => {
       if (l.id === id) {
         const newLine = { ...l, [field]: value };
-        
+
         // Auto-fill bank and rib if beneficiary is selected from partnerList
         if (field === "beneficiary") {
           const partner = partnerList.find(p => p.name === value);
@@ -50,7 +50,7 @@ export function Virements() {
             newLine.rib = partner.phone || "";
           }
         }
-        
+
         return newLine;
       }
       return l;
@@ -217,7 +217,7 @@ export function Virements() {
       <div id="print-section" className="hidden print:block w-full">
         {lines.map((line, idx) => (
           <div key={line.id || idx} className="print-container bg-white text-black font-sans text-[13px]">
-            
+
             <div className="flex justify-center pt-24">
               <div className="ml-auto w-[400px] grid grid-cols-[100px_1fr] gap-1">
                 <div>Banque:</div>
@@ -243,9 +243,9 @@ export function Virements() {
 
             <div className="mt-10">
               <p className="mb-6">Monsieur,</p>
-              
+
               <p className="mb-6">Nous vous prions de bien vouloir virer, par le débit de notre compte :</p>
-              
+
               <div className="flex items-center mb-4">
                 <div className="w-[150px]">la somme de :</div>
                 <div className="border-[2px] border-black px-2 py-1 w-[180px] text-right font-medium">
@@ -253,7 +253,7 @@ export function Virements() {
                 </div>
                 <span className="ml-1">MAD({amountToFrench(line.amount || 0)})</span>
               </div>
-              
+
               <div className="flex items-start mb-6">
                 <div className="w-[150px] mt-1">en faveur de :</div>
                 <div className="flex-1">
@@ -263,7 +263,7 @@ export function Virements() {
                   <div className="text-[12px] leading-snug">
                     <div>{line.bank?.split(' - ')[0]}</div>
                     {line.bank?.split(' - ')[1] && <div>{line.bank.split(' - ')[1]}</div>}
-                    <div className="text-[14px] font-semibold leading-normal">{line.rib}</div>
+                    <div className="text-[18px] font-semibold leading-normal">{line.rib}</div>
                   </div>
                 </div>
               </div>
