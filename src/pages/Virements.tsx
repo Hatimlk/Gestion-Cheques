@@ -263,7 +263,7 @@ export function Virements() {
                   <div className="text-[12px] leading-snug">
                     <div>{line.bank?.split(' - ')[0]}</div>
                     {line.bank?.split(' - ')[1] && <div>{line.bank.split(' - ')[1]}</div>}
-                    <div>{line.rib}</div>
+                    <div className="text-[14px] font-semibold leading-normal">{line.rib}</div>
                   </div>
                 </div>
               </div>
