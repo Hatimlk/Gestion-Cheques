@@ -37,17 +37,7 @@ export function ViewCheckModal({ check, onClose }: ViewCheckModalProps) {
   const daysColor = diff < 0 ? "bg-red-50 text-red-600" : diff === 0 ? "bg-orange-50 text-orange-600" : "bg-primary/10 text-primary";
 
   const handlePrint = () => {
-    navigate("/impression", {
-      state: {
-        bankType: account ? `${account.bankName} - ${check.type}` : undefined,
-        amount: String(check.amount),
-        payee: check.partnerName,
-        date: check.emissionDate,
-        dueDate: check.dueDate,
-        checkNumber: check.number,
-        type: check.type,
-      }
-    });
+    navigate("/impression?check=" + encodeURIComponent(check.id));
     onClose();
   };
 

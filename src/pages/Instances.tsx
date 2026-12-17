@@ -11,6 +11,8 @@ import { DatePicker } from "@/components/DatePicker";
 import { NewCheckModal } from "@/components/NewCheckModal";
 import * as XLSX from "xlsx";
 
+const invoiceNumberCollator = new Intl.Collator("fr", { numeric: true });
+
 const PdfIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path d="M6 2H14L20 8V20C20 21.1 19.1 22 18 22H6C4.9 22 4 21.1 4 20V4C4 2.9 4.9 2 6 2Z" fill="#f8f9fa" stroke="#e9ecef" strokeWidth="2"/>
@@ -160,7 +162,9 @@ export function Instances() {
     if (sortBy === "mdp") {
       return (a.mdp || "").localeCompare(b.mdp || "");
     }
-    return new Date(a.date).getTime() - new Date(b.date).getTime();
+    return new Date(a.date).getTime() - new Date(b.date).getTime()
+      || invoiceNumberCollator.compare(a.facture, b.facture)
+      || a.id - b.id;
   });
 
   // Statistics
@@ -822,18 +826,7 @@ export function Instances() {
                           <span title="Imprimer (Chèque/Effet)">
                             <Printer
                               onClick={() => {
-                                const printState = {
-                                  bankType: inst.mdp === "Effet" ? "BANQUE POPULAIRE - Effet" : "BANQUE POPULAIRE - Chèque",
-                                  amount: inst.amount.toString(),
-                                  payee: inst.partnerName,
-                                  date: formatDateFr(inst.date),
-                                  dueDate: formatDateFr(inst.date),
-                                  cause: inst.facture,
-                                  type: inst.mdp === "Effet" ? "Effet" : "Chèque",
-                                  source: "instance"
-                                };
-                                localStorage.setItem("printData", JSON.stringify(printState));
-                                window.open("/impression", "_blank");
+                                window.open("/impression?instance=" + encodeURIComponent(inst.id), "_blank", "noopener");
                               }}
                               className="w-4 h-4 text-slate-400 hover:text-indigo-600 cursor-pointer transition-colors"
                             />

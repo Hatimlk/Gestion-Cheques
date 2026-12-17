@@ -28,6 +28,7 @@ const requireRole = require('./middleware/rbac');
 app.use('/api/auth', authLimiter, require('./routes/auth'));
 app.use('/api/bank-accounts', requireAuth, require('./routes/bank-accounts'));
 app.use('/api/checkbooks', requireAuth, require('./routes/checkbooks'));
+app.use('/api/print', requireAuth, require('./routes/print'));
 app.use('/api/checks', requireAuth, require('./routes/checks'));
 app.use('/api/partners', requireAuth, require('./routes/partners'));
 app.use('/api/instances', requireAuth, require('./routes/instances'));
@@ -44,6 +45,7 @@ app.use((err, _req, res, _next) => {
 const db = require('./db');
 
 async function startServer() {
+  await db.query(require('node:fs').readFileSync(require('node:path').join(__dirname, 'migrations/printing.sql'), 'utf8'));
   await db.query(`CREATE TABLE IF NOT EXISTS consumption_branches (
     id SERIAL PRIMARY KEY, code VARCHAR(20) UNIQUE NOT NULL, name VARCHAR(100) NOT NULL,
     active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMP DEFAULT NOW())`);

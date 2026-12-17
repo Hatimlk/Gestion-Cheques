@@ -117,19 +117,7 @@ export function IssuedChecks() {
   const statusOptions: CheckStatus[] = ["En Circulation", "En Retard", "Déposé", "Impayé", "Payé", "Annulé"];
 
   const handlePrint = (check: Check) => {
-    const account = bankAccounts.find(a => a.id === check.bankAccountId);
-    const bankName = account?.bankName || "";
-    const printState = {
-      bankType: bankName ? `${bankName} - ${check.type}` : undefined,
-      amount: String(check.amount),
-      payee: check.partnerName,
-      date: check.emissionDate,
-      dueDate: check.dueDate,
-      checkNumber: check.number,
-      type: check.type,
-    };
-    localStorage.setItem("printData", JSON.stringify(printState));
-    window.open("/impression", "_blank");
+    window.open("/impression?check=" + encodeURIComponent(check.id), "_blank", "noopener");
   };
 
   const handleDeposer = (check: Check) => {

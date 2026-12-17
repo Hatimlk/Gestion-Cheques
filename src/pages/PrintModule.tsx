@@ -1,511 +1,602 @@
-import { useState, useEffect } from "react";
-import { useLocation } from "react-router-dom";
-import { Printer, Save, RotateCcw } from "lucide-react";
-import { motion } from "motion/react";
-import { amountToFrench } from "@/lib/numberToLetters";
+import { useState, useEffect, useMemo } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { CircleHelp, History as Clock, Printer } from "lucide-react";
+import regular from "@expo-google-fonts/roboto/400Regular/Roboto_400Regular.ttf?url";
+import bold from "@expo-google-fonts/roboto/700Bold/Roboto_700Bold.ttf?url";
 import { useApp } from "@/lib/AppContext";
+import { api } from "@/lib/api";
+import { cents, decimal } from "@/lib/numberToLetters";
+import {
+  banks,
+  base,
+  standard,
+  demo,
+  values,
+  type Template,
+  type Profile,
+  type Kind,
+} from "@/lib/printing/defaults";
+import { fonts, layout, type Fonts } from "@/lib/printing/engine";
+import {
+  Calibration,
+  Offsets,
+  binding,
+} from "@/components/printing/Calibration";
+import { PrintForm, type Form } from "@/components/printing/PrintForm";
+import { Preview } from "@/components/printing/Preview";
+import { TemplateEditor } from "@/components/printing/TemplateEditor";
+import { History, Guide } from "@/components/printing/Extras";
+import { useOutput } from "@/components/printing/PrintOutput";
+import "@/components/printing/print.css";
 
-type ElementId = 'amountLetters' | 'amountNumbers' | 'payee' | 'place' | 'date' | 'dueDate' | 'cause';
-
-interface Position {
-  x: number;
-  y: number;
+const normalize = (s: string) =>
+  s
+    .normalize("NFD")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+function bankOf(name: string) {
+  const key = normalize(name);
+  const aliases: Record<string, string> = {
+    awb: "awb",
+    attijariwafa: "awb",
+    bp: "bp",
+    bmce: "boa",
+    boa: "boa",
+    cih: "cih",
+    creditagricole: "cam",
+    creditmaroc: "cdm",
+    societegeneralemaroc: "sg",
+    baridbank: "barid",
+  };
+  return banks.find((b) => normalize(b[1]) === key)?.[0] ?? aliases[key];
 }
-
-const DEFAULT_CHEQUE_POSITIONS: Record<ElementId, Position> = {
-  amountLetters: { x: 270, y: 223 },
-  amountNumbers: { x: 640, y: 178 },
-  payee: { x: 330, y: 195 },
-  place: { x: 430, y: 333 },
-  date: { x: 640, y: 333 },
-  dueDate: { x: 640, y: 30 },
-  cause: { x: 120, y: 190 },
-};
-
-const DEFAULT_EFFET_POSITIONS: Record<ElementId, Position> = {
-  dueDate: { x: 630, y: 65 },
-  amountNumbers: { x: 600, y: 80 },
-  payee: { x: 510, y: 250 },
-  place: { x: 370, y: 295 },
-  date: { x: 530, y: 295 },
-  amountLetters: { x: 580, y: 290 },
-  cause: { x: 420, y: 310 },
-};
-
-const BANKS = [
-  { name: "ATTIJARIWAFA BANK", chequeFile: "ATTIJARIWAFA BANK.png", effetFile: "ATTIJARIWAFA BANK.png" },
-  { name: "BANK OF AFRICA", chequeFile: "BANK OF AFRICA.png", effetFile: "BANK OF AFRICA.png" },
-  { name: "BMCI", chequeFile: "BMCI.png", effetFile: "BMCI.png" },
-  { name: "BANQUE POPULAIRE", chequeFile: "BP.png", effetFile: "BP.png" },
-  { name: "CIH BANK", chequeFile: "CIH.png", effetFile: "CIH.png" },
-  { name: "CREDIT DU MAROC", chequeFile: "CREDIT DU MAROC.png", effetFile: "CREDIT MAROC.png" },
-  { name: "CREDIT AGRICOLE", chequeFile: "CREDIT AGRICOLE.png", effetFile: "CREDIT AGRICOLE.png" },
-  { name: "AL BARID BANK", chequeFile: "BARID BANK.png", effetFile: "BARID BANK.png" },
-  { name: "SOCIETE GENERALE", chequeFile: "SOCIETE GENERALE.png", effetFile: "SOCIETE GENERALE.png" }
-];
-
+const defaultKey = "print.defaultProfile";
 export function PrintModule() {
   const location = useLocation();
-  const { addCheck, bankAccounts, addInstance, partnerList } = useApp();
-
-  const [bankType, setBankType] = useState("BANQUE POPULAIRE - Chèque");
-  const [amount, setAmount] = useState("");
-  const [amountLetters, setAmountLetters] = useState("");
-  const [payee, setPayee] = useState("");
-  const [place, setPlace] = useState("Agadir");
-  const [date, setDate] = useState("");
-  const [dueDate, setDueDate] = useState("");
-  const [cause, setCause] = useState("");
-  const [checkType, setCheckType] = useState("Chèque normal");
-
-  const [positions, setPositions] = useState<Record<ElementId, Position>>(DEFAULT_CHEQUE_POSITIONS);
-  const [globalOffset, setGlobalOffset] = useState<Position>({ x: 0, y: 0 });
-
-  const isEffet = bankType.includes("- Effet");
-  const [isFromExisting, setIsFromExisting] = useState(false);
-
-  useEffect(() => {
-    let state = location.state as Record<string, string> | null;
-    if (!state) {
-      const stored = localStorage.getItem("printData");
-      if (stored) {
-        try {
-          state = JSON.parse(stored);
-          // Optional: clear it so it doesn't get reused unintentionally
-          // localStorage.removeItem("printData");
-        } catch (e) { }
-      }
-    }
-
-    if (state) {
-      if (state.checkNumber || state.source === "instance") setIsFromExisting(true);
-      if (state.bankType) setBankType(state.bankType);
-      if (state.amount) setAmount(state.amount);
-      if (state.payee) setPayee(state.payee);
-      if (state.date) setDate(state.date);
-      if (state.dueDate) setDueDate(state.dueDate);
-      if (state.type === "Effet" && state.bankType) {
-        setBankType(state.bankType);
-      }
-    }
-  }, [location.state]);
-
-  useEffect(() => {
-    const storageKey = `positions_${bankType.replace(/\s+/g, '_')}`;
-    const defaultPos = isEffet ? DEFAULT_EFFET_POSITIONS : DEFAULT_CHEQUE_POSITIONS;
-    const saved = localStorage.getItem(storageKey);
-
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        setPositions({ ...defaultPos, ...parsed });
-      } catch (e) {
-        console.error("Error parsing saved positions", e);
-        setPositions(defaultPos);
-      }
-    } else {
-      setPositions(defaultPos);
-    }
-
-    const savedGlobal = localStorage.getItem("printerGlobalOffset");
-    if (savedGlobal) {
-      try {
-        setGlobalOffset(JSON.parse(savedGlobal));
-      } catch (e) {}
-    }
-  }, [bankType, isEffet]);
-
-  useEffect(() => {
-    const num = parseFloat(amount.replace(/ /g, "").replace(/,/g, "."));
-    if (!isNaN(num) && num >= 0) {
-      setAmountLetters(amountToFrench(num));
-    } else if (amount === "") {
-      setAmountLetters("");
-    }
-  }, [amount]);
-
-  const handleDragEnd = (id: ElementId, info: any) => {
-    setPositions(prev => ({
-      ...prev,
-      [id]: {
-        x: prev[id].x + info.offset.x,
-        y: prev[id].y + info.offset.y
-      }
-    }));
-  };
-
-  const savePositions = () => {
-    const storageKey = `positions_${bankType.replace(/\s+/g, '_')}`;
-    localStorage.setItem(storageKey, JSON.stringify(positions));
-    alert(`Positions enregistrées avec succès pour ${bankType} !`);
-  };
-
-  const resetPositions = () => {
-    const defaultPos = isEffet ? DEFAULT_EFFET_POSITIONS : DEFAULT_CHEQUE_POSITIONS;
-    const storageKey = `positions_${bankType.replace(/\s+/g, '_')}`;
-    setPositions(defaultPos);
-    localStorage.removeItem(storageKey);
-  };
-
-
-  const handlePrint = () => {
-    window.print();
-
-    if (!isFromExisting) {
-      const bankName = bankType.split(" - ")[0];
-      const type = bankType.includes("- Effet") ? "Effet" : "Chèque";
-
-      let account = bankAccounts.find(a => a.bankName.toUpperCase() === bankName.toUpperCase());
-      let bankAccountId = account ? account.id : (bankAccounts[0]?.id || "b1");
-
-      const parsedAmount = parseFloat(amount.replace(/ /g, "").replace(/,/g, ".")) || 0;
-
-      const parseDate = (d: string) => {
-        if (!d) return new Date().toISOString().split("T")[0];
-        const parts = d.split("/");
-        if (parts.length === 3) {
-          return `${parts[2]}-${parts[1]}-${parts[0]}`;
-        }
-        return d;
-      };
-
-      const finalDate = parseDate(date);
-      const finalDueDate = type === "Effet" ? parseDate(dueDate) : finalDate;
-
-      addCheck({
-        bankAccountId,
-        type: type as "Chèque" | "Effet",
-        number: `IMP-${Date.now().toString().slice(-4)}`,
-        partnerId: `p_${Date.now()}`,
-        partnerName: payee || "Inconnu",
-        emissionDate: finalDate,
-        dueDate: finalDueDate,
-        amount: parsedAmount,
-        note: "Reçu",
-      });
-
-      if (type === "Effet") {
-        addInstance({
-          date: finalDate,
-          facture: cause || "Reçu d'impression",
-          partnerId: `p_${Date.now()}`,
-          partnerName: payee || "Inconnu",
-          amount: parsedAmount,
-          paymentDelay: "-",
-          convention: "-",
-          mdp: "-",
-          paymentDate: null,
-          observation: "Généré automatiquement via l'impression"
-        });
-      }
-      setIsFromExisting(true);
-    }
-  };
-
-  const getFormattedAmount = () => {
-    if (!amount) return "Montant";
-    const num = parseFloat(amount.replace(/ /g, "").replace(/,/g, "."));
-    if (isNaN(num)) return `#${amount}#`;
-    const parts = num.toFixed(2).split(".");
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-    return `#${parts.join(",")}#`;
-  };
-
-  const wrapText = (text: string, maxChars: number) => {
-    if (!text) return ["Montant en lettres"];
-    const words = text.split(" ");
-    const lines = [];
-    let currentLine = "";
-    for (const word of words) {
-      if ((currentLine + word).length > maxChars) {
-        if (currentLine) lines.push(currentLine.trim());
-        currentLine = word + " ";
-      } else {
-        currentLine += word + " ";
-      }
-    }
-    if (currentLine) lines.push(currentLine.trim());
-    return lines;
-  };
-
-  const amountLettersLines = wrapText(amountLetters, isEffet ? 30 : 45);
-
-  const elements = [
-    { id: 'amountLetters' as ElementId, text: amountLettersLines, className: `font-bold uppercase ${isEffet ? 'text-center text-[10px]' : 'text-[11px]'}` },
-    { id: 'amountNumbers' as ElementId, text: getFormattedAmount(), className: "font-bold text-[14px] tracking-wider" },
-    { id: 'payee' as ElementId, text: payee || "Nom du fournisseur/bénéficiaire", className: "font-bold uppercase text-[12px]" },
-    { id: 'place' as ElementId, text: place || "Ville", className: "font-bold uppercase text-[12px]" },
-    { id: 'date' as ElementId, text: date || "Date", className: "font-bold text-[12px]" },
-  ];
-
-  if (isEffet) {
-    elements.push({ id: 'dueDate' as ElementId, text: dueDate || "Date d'échéance", className: "font-bold text-[12px]" });
-    elements.push({ id: 'cause' as ElementId, text: cause || "La cause", className: "font-bold text-[12px]" });
-  }
-
-  const selectedBankObj = BANKS.find(b => bankType.toLowerCase().startsWith(b.name.toLowerCase()));
-  let bgImage = '';
-  if (selectedBankObj) {
-    if (isEffet && selectedBankObj.effetFile) {
-      bgImage = `/effet/${selectedBankObj.effetFile}`;
-    } else if (!isEffet && selectedBankObj.chequeFile) {
-      bgImage = `/Checks/${selectedBankObj.chequeFile}`;
-    }
-  }
-
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-2 print:hidden">
-        <div>
-          <h1 className="text-[18px] mb-0 font-bold text-slate-900 tracking-tight">Impression</h1>
-          <p className="text-[12px] text-slate-500 m-0">Ajustez les positions et imprimez vos chèques ou effets.</p>
-        </div>
-
+    <Workspace
+      key={location.key}
+      query={new URLSearchParams(location.search)}
+    />
+  );
+}
+function Workspace({ query }: { query: URLSearchParams }) {
+  const { checks, instances, bankAccounts, currentUser, partnerList } =
+      useApp(),
+    navigate = useNavigate();
+  const admin = currentUser?.role === "Administrateur";
+  const check = checks.find((c) => c.id === query.get("check")),
+    inst = instances.find((a) => String(a.id) === query.get("instance"));
+  const source = query.has("check")
+    ? "check"
+    : query.has("instance")
+      ? "instance"
+      : "new";
+  const account = bankAccounts.find((a) => a.id === check?.bankAccountId);
+  const initialBank = account ? bankOf(account.bankName) : undefined;
+  const initialKind =
+    check?.type === "Effet" || inst?.mdp === "Effet" ? "EFFET" : "CHEQUE";
+  const [d, form] = useState<Form>({
+    amount: check || inst ? String(check?.amount ?? inst?.amount) : "",
+    payee: check?.partnerName ?? inst?.partnerName ?? "",
+    date:
+      check?.emissionDate ??
+      inst?.date ??
+      new Date().toLocaleDateString("sv-SE"),
+    dueDate: check?.dueDate ?? inst?.paymentDate ?? "",
+    place: "Agadir",
+    cause: inst?.facture ?? "",
+    facture: check?.facture ?? inst?.facture ?? "",
+    account: check?.bankAccountId ?? "",
+    number: check?.number ?? "",
+    reason: "",
+    cross: false,
+  });
+  const [tab, show] = useState(0),
+    [guide, help] = useState(false),
+    [error, fail] = useState(""),
+    [ready, loaded] = useState(false),
+    [faces, load] = useState<Fonts | null>(null);
+  const [templates, templatesSet] = useState<Template[]>([]),
+    [profiles, profilesSet] = useState<Profile[]>([]);
+  const [t, setT] = useState(() => base(initialBank || "awb", initialKind)),
+    [p, setP] = useState(standard);
+  const [hidden, hide] = useState(localStorage.getItem("print.hideHelp") || "");
+  const [notice, tell] = useState("");
+  const savedT = templates.find((a) => a.id === t.id) ?? base(t.bank, t.kind),
+    savedP = profiles.find((a) => a.id === p.id) ?? standard;
+  const dirtyT = JSON.stringify(t) !== JSON.stringify(savedT),
+    dirtyP = JSON.stringify(p) !== JSON.stringify(savedP);
+  const calibrated =
+    p.validated && p.binding === binding(t) && !dirtyT && !dirtyP;
+  const effect = t.kind === "EFFET",
+    n = cents(d.amount);
+  const accounts = bankAccounts.filter((a) => bankOf(a.bankName) === t.bank);
+  const result = useMemo(
+    () =>
+      faces
+        ? layout(
+            t,
+            p,
+            values(
+              t,
+              tab === 1 ? { ...demo, cross: true } : tab === 2 ? demo : d,
+            ),
+            faces,
+          )
+        : { lines: [], strokes: [], issues: [] },
+    [t, p, faces, tab, d],
+  );
+  const missing = !accounts.some((a) => a.id === d.account)
+    ? "Sélectionnez un compte compatible."
+    : !n || !d.payee.trim() || !d.place.trim() || !d.date
+      ? "Complétez le montant, le bénéficiaire, la ville et la date."
+      : source === "new" && !d.number.trim()
+        ? "Indiquez le numéro préimprimé."
+        : effect && (!d.cause.trim() || d.dueDate < d.date)
+          ? "Vérifiez la cause et l’échéance."
+          : "";
+  const blocked =
+    !!missing || !!result.issues.length || !p.active || dirtyT || dirtyP;
+  const partner = partnerList.filter((a) => a.name === d.payee);
+  const output = useOutput(
+    t,
+    p,
+    faces,
+    result,
+    {
+      source,
+      sourceId: check?.id ?? (inst ? String(inst.id) : null),
+      account: d.account,
+      number: d.number.trim(),
+      payee: d.payee.trim(),
+      partnerId: partner.length === 1 ? String(partner[0].id) : null,
+      date: d.date,
+      dueDate: effect ? d.dueDate : d.date,
+      amount: decimal(n ?? 0),
+      cause: effect ? d.cause : "",
+      facture: effect ? d.facture : "",
+      reason: d.reason,
+    },
+    fail,
+    () => {
+      if (source === "new")
+        form({
+          ...d,
+          number: "",
+          amount: "",
+          payee: "",
+          facture: "",
+          cause: "",
+          dueDate: "",
+          cross: false,
+        });
+      tell("Impression confirmée par l’utilisateur.");
+    },
+  );
+  useEffect(() => {
+    let active = true;
+    async function init() {
+      // Preserve legacy coordinates without copying historical payment data.
+      for (const k of Object.keys(localStorage)) {
+        if (
+          (k.startsWith("positions_") || k === "printerGlobalOffset") &&
+          !localStorage.getItem("print.backup." + k)
+        ) {
+          try {
+            localStorage.setItem("print.backup." + k, localStorage.getItem(k)!);
+          } catch {
+            tell(
+              "Stockage local saturé. Les réglages d’origine restent intacts.",
+            );
+          }
+        }
+      }
+      const [ts, ps, ...bytes] = await Promise.all([
+        api.get<Template[]>("/print/templates"),
+        api.get<Profile[]>("/print/profiles"),
+        ...[regular, bold].map(
+          async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer()),
+        ),
+      ] as const);
+      if (!active) return;
+      const ff = fonts(bytes[0], bytes[1]);
+      await Promise.all(
+        ff.map(async (f, i) => {
+          const face = new FontFace("BankRoboto", new Uint8Array(f.bytes), {
+            weight: i ? "700" : "400",
+          });
+          document.fonts.add(await face.load());
+        }),
+      );
+      if (!active) return;
+      templatesSet(ts);
+      profilesSet(ps);
+      setT(ts.find((a) => a.id === t.id) ?? t);
+      setP(
+        ps.find((a) => a.active && a.id === localStorage.getItem(defaultKey)) ??
+          ps.find((a) => a.active && a.id === "standard") ??
+          (ps.some((a) => a.id === "standard")
+            ? (ps.find((a) => a.active) ?? ps.find((a) => a.id === "standard")!)
+            : standard),
+      );
+      load(ff);
+      loaded(true);
+    }
+    init().catch((e) => fail(e.message));
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!dirtyP && !dirtyT) return;
+    const leave = (e: MouseEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest('a[href^="/"]') &&
+        !confirm("Quitter et perdre les modifications non enregistrées ?")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener("click", leave, true);
+    const guard = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", guard);
+    return () => {
+      window.removeEventListener("beforeunload", guard);
+      document.removeEventListener("click", leave, true);
+    };
+  }, [dirtyP, dirtyT]);
+  const discard = () =>
+    confirm("Abandonner les modifications non enregistrées ?");
+  function switchDoc(bank: string, kind: Kind) {
+    if (dirtyT && !discard()) return;
+    const fresh = base(bank, kind);
+    setT(templates.find((a) => a.id === fresh.id) ?? fresh);
+    form({ ...d, account: t.bank === bank ? d.account : "", cross: false });
+  }
+  function saveProfile(calibrate: boolean) {
+    output.run(async () => {
+      if (calibrate && (dirtyT || result.issues.length || !p.active))
+        throw Error(
+          "Enregistrez le modèle et corrigez les alertes avant validation.",
+        );
+      const v = await api.post<Profile>("/print/profiles", {
+        ...p,
+        calibrate,
+        binding: binding(t),
+      });
+      profilesSet([...profiles.filter((a) => a.id !== v.id), v]);
+      setP(v);
+      tell("Profil enregistré · v" + v.version);
+    });
+  }
+  const settings = {
+    p,
+    t,
+    save: saveProfile,
+    change: (v: Profile) => {
+      if (v.id === p.id || !dirtyP || discard())
+        setP({ ...v, validated: "", validatedBy: 0 });
+    },
+    test: (v: Profile) => output.open("test", v),
+  };
+  const options = [
+    savedT,
+    ...templates.filter(
+      (a) => a.bank === t.bank && a.kind === t.kind && a.id !== savedT.id,
+    ),
+  ];
+  if (!options.some((a) => a.id === base(t.bank, t.kind).id))
+    options.push(base(t.bank, t.kind));
+  if (!ready) return <p>{error || "Chargement des modèles et des polices…"}</p>;
+  if (
+    (source === "check" && (!check || !initialBank)) ||
+    (source === "instance" && (!inst || inst.mdp === "Virement")) ||
+    (check && inst)
+  )
+    return (
+      <div>
+        Document introuvable ou banque incompatible.{" "}
+        <button onClick={() => navigate("/impression")}>
+          Nouvelle impression
+        </button>
       </div>
-
-      <div className="bg-white p-4 rounded-[12px] border border-slate-200 shadow-sm print:hidden">
-        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1 flex items-center gap-1">
-              🏦 La banque
-            </label>
-            <select
-              value={bankType}
-              onChange={(e) => setBankType(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-[6px] text-[13px] focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none bg-primary/10 text-primary border-primary/20 font-semibold"
-            >
-              <optgroup label="Chèques">
-                {BANKS.filter(b => b.chequeFile).map(b => (
-                  <option key={`${b.name}-cheque`} value={`${b.name} - Chèque`}>{b.name} - Chèque</option>
-                ))}
-              </optgroup>
-              <optgroup label="Effets">
-                {BANKS.filter(b => b.effetFile).map(b => (
-                  <option key={`${b.name}-effet`} value={`${b.name} - Effet`}>{b.name} - Effet</option>
-                ))}
-              </optgroup>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1 flex items-center gap-1">
-              $ Montant
-            </label>
-            <input
-              type="text"
-              placeholder="Montant"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-[6px] text-[13px] focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1 flex items-center gap-1">
-              👤 A l'ordre de
-            </label>
-            <datalist id="partners-list">
-              {partnerList.map(p => (
-                <option key={p.id} value={p.name} />
-              ))}
-            </datalist>
-            <input
-              type="text"
-              list="partners-list"
-              placeholder="Fournisseur / Bénéficiaire"
-              value={payee}
-              onChange={(e) => setPayee(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-[6px] text-[13px] focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none bg-blue-50/50"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1 flex items-center gap-1">
-              📍 Fait à
-            </label>
-            <input
-              type="text"
-              placeholder="Ville"
-              value={place}
-              onChange={(e) => setPlace(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-[6px] text-[13px] focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none bg-blue-50/50"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1 flex items-center gap-1">
-              📅 Date
-            </label>
-            <input
-              type="text"
-              placeholder="JJ/MM/AAAA"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-[6px] text-[13px] focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none bg-blue-50/50"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1 flex items-center gap-1">
-              ≡ Options
-            </label>
-            <select
-              value={checkType}
-              onChange={(e) => setCheckType(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-[6px] text-[13px] focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none bg-primary/10 text-primary border-primary/20"
-            >
-              <option value="Chèque normal">Chèque normal</option>
-              <option value="Chèque barré">Chèque barré</option>
-            </select>
-          </div>
+    );
+  return (
+    <div className="printing max-w-7xl mx-auto">
+      <header className="bar">
+        <div className="mr-auto">
+          <h1 className="text-lg font-bold tracking-tight">
+            Impression des chèques et effets
+          </h1>
+          <p>Préparez et imprimez vos documents bancaires.</p>
         </div>
-
-        {isEffet && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1 flex items-center gap-1">
-                📅 Date d'échéance
-              </label>
-              <input
-                type="text"
-                placeholder="JJ/MM/AAAA"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-[6px] text-[13px] focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1 flex items-center gap-1">
-                ℹ La cause
-              </label>
-              <input
-                type="text"
-                placeholder="Ex: Facture N°..."
-                value={cause}
-                onChange={(e) => setCause(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-[6px] text-[13px] focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
-              />
-            </div>
-          </div>
+        {admin && (
+          <button onClick={() => show(3)}>
+            <Clock size={15} />
+            Historique
+          </button>
         )}
-      </div>
-
-      <div className="flex flex-col items-center gap-6 overflow-x-auto pb-8 print:p-0 print:m-0 print:overflow-visible">
-
-        {/* Screen Version (Framer Motion) */}
-        <div
-          className="relative bg-[#FDFBF2] border border-slate-300 shadow-md rounded-[4px] overflow-hidden select-none print:hidden"
-          style={{ width: '800px', height: '350px', fontFamily: 'Arial, Helvetica, sans-serif' }}
-        >
-          {bgImage && (
-            <img
-              src={bgImage}
-              alt="Background"
-              className="absolute inset-0 w-full h-full object-fill pointer-events-none opacity-90"
-            />
-          )}
-
-          {elements.map((el) => (
-            <motion.div
-              key={el.id}
-              drag
-              dragMomentum={false}
-              onDragEnd={(e, info) => handleDragEnd(el.id, info)}
-              initial={{ x: positions[el.id].x, y: positions[el.id].y }}
-              animate={{ x: positions[el.id].x, y: positions[el.id].y }}
-              className={`absolute left-0 top-0 cursor-move text-slate-800 px-2 py-1 rounded border border-transparent hover:border-blue-400 hover:bg-blue-50/50 ${el.className} ${el.id === 'amountLetters' ? '' : 'whitespace-nowrap'}`}
-              style={{ x: positions[el.id].x, y: positions[el.id].y }}
-            >
-              {Array.isArray(el.text) ? (
-                <div style={{ lineHeight: isEffet ? '1.2' : '2' }} className={isEffet ? "text-center" : ""}>
-                  {el.text.map((line, i) => (
-                    <div key={i} className="whitespace-nowrap">{line}</div>
-                  ))}
-                </div>
-              ) : (
-                el.text
-              )}
-            </motion.div>
-          ))}
+        <button onClick={() => help(!guide)}>
+          <CircleHelp size={15} />
+          Comment imprimer ?
+        </button>
+      </header>
+      {guide && (
+        <section>
+          <Guide p={p} />
+        </section>
+      )}
+      <nav className="bar">
+        {(admin
+          ? ["Impression", "Modèles et positions", "Calibration imprimante"]
+          : ["Impression"]
+        ).map((name, i) => (
+          <button key={name} aria-pressed={tab === i} onClick={() => show(i)}>
+            {name}
+          </button>
+        ))}
+        {(dirtyT || dirtyP) && (
+          <span className="warn">Modifications non enregistrées</span>
+        )}
+      </nav>
+      {error && (
+        <div className="warn" role="alert">
+          {error}
         </div>
-
-        {/* Print Version (Pure CSS) */}
-        <div
-          id="printable-check"
-          className="hidden print:block absolute m-0 p-0 bg-transparent border-none shadow-none select-none"
-          style={{ width: '800px', height: '350px' }}
-        >
-          {elements.map((el) => (
-            <div
-              key={el.id}
-              className={`absolute left-0 top-0 text-black px-2 py-1 ${el.className} ${el.id === 'amountLetters' ? '' : 'whitespace-nowrap'}`}
-              style={{ transform: `translate(${positions[el.id].x}px, ${positions[el.id].y}px)` }}
-            >
-              {Array.isArray(el.text) ? (
-                <div style={{ lineHeight: isEffet ? '1.2' : '2' }} className={isEffet ? "text-center" : ""}>
-                  {el.text.map((line, i) => (
-                    <div key={i} className="whitespace-nowrap">{line}</div>
+      )}
+      {notice && <button onClick={() => tell("")}>{notice} ×</button>}
+      {tab === 3 ? (
+        <section>
+          <History />
+        </section>
+      ) : (
+        <>
+          <section>
+            <div className="fields">
+              <div>
+                <b>Type de document</b>
+                <div className="flex gap-1">
+                  {(["CHEQUE", "EFFET"] as Kind[]).map((k, i) => (
+                    <button
+                      key={k}
+                      className="flex-1"
+                      disabled={
+                        !!check ||
+                        (!!inst && ["Chèque", "Effet"].includes(inst.mdp))
+                      }
+                      aria-pressed={k === t.kind}
+                      onClick={() => switchDoc(t.bank, k)}
+                    >
+                      {i ? "Effet" : "Chèque"}
+                    </button>
                   ))}
                 </div>
-              ) : (
-                el.text
+              </div>
+              <label>
+                Banque
+                <select
+                  value={t.bank}
+                  disabled={!!check}
+                  onChange={(e) => switchDoc(e.target.value, t.kind)}
+                >
+                  {banks.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {tab === 0 && (
+                <label>
+                  Compte bancaire
+                  <select
+                    value={d.account}
+                    disabled={!!check}
+                    onChange={(e) => form({ ...d, account: e.target.value })}
+                  >
+                    <option value="">Sélectionner</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.bankName} · {a.rib.slice(-6)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Profil d’imprimante
+                <select
+                  value={p.id}
+                  onChange={(e) => {
+                    if (!dirtyP || discard())
+                      setP(
+                        profiles.find((a) => a.id === e.target.value) ??
+                          standard,
+                      );
+                  }}
+                >
+                  {![...profiles].some((a) => a.id === "standard") && (
+                    <option value="standard">{standard.name}</option>
+                  )}
+                  {profiles
+                    .filter((a) => a.active || admin)
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                        {!a.active ? " · inactif" : ""}
+                      </option>
+                    ))}
+                  {p.id !== savedP.id && <option value={p.id}>{p.name}</option>}
+                </select>
+              </label>
+              {tab === 0 && (
+                <PrintForm t={t} d={d} change={form} source={source} />
+              )}
+              {(tab !== 0 || options.length > 1) && (
+                <label>
+                  Version du modèle
+                  <select
+                    value={t.id}
+                    onChange={(e) => {
+                      if (!dirtyT || discard())
+                        setT(options.find((a) => a.id === e.target.value)!);
+                    }}
+                  >
+                    {options.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} · v{a.version}
+                      </option>
+                    ))}
+                    {t.id !== savedT.id && (
+                      <option value={t.id}>{t.name}</option>
+                    )}
+                  </select>
+                </label>
               )}
             </div>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-4 print:hidden">
-          <button
-            onClick={handlePrint}
-            className="flex items-center gap-2 bg-slate-900 text-white px-6 py-2.5 rounded-[8px] text-[14px] font-semibold hover:bg-slate-800 transition shadow-sm border-none cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />
-            Imprimer
-          </button>
-          <button
-            onClick={resetPositions}
-            className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-2.5 rounded-[8px] text-[13px] font-semibold hover:bg-slate-50 transition shadow-sm cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-            Réinitialiser les positions
-          </button>
-          <button
-            onClick={savePositions}
-            className="flex items-center gap-2 bg-primary text-white px-4 py-2.5 rounded-[8px] text-[13px] font-semibold hover:opacity-90 transition shadow-sm border-none cursor-pointer"
-          >
-            <Save className="w-4 h-4" />
-            Enregistrer les positions
-          </button>
-        </div>
-
-      </div>
-
-      <style>{`
-        @page {
-          size: landscape;
-          margin: 0 !important;
-        }
-        @media print {
-          html, body {
-            margin: 0 !important;
-            padding: 0 !important;
-            height: 100% !important;
-            min-height: 100vh !important;
-            overflow: hidden !important;
-          }
-          body * {
-            visibility: hidden;
-          }
-          #printable-check, #printable-check * {
-            visibility: visible;
-          }
-          #printable-check {
-            position: absolute;
-            right: 0;
-            left: auto;
-            top: 50% !important;
-            transform: translate(${globalOffset.x}px, calc(-50% + ${globalOffset.y}px)) !important;
-            margin: 0;
-            padding: 0;
-            font-family: Arial, Helvetica, sans-serif !important;
-          }
-        }
-      `}</style>
+            <div className="bar">
+              <span className={calibrated && t.verified ? "ok" : "status"}>
+                {!p.active
+                  ? "Profil inactif"
+                  : calibrated
+                    ? "Profil calibré · " +
+                      new Date(p.validated).toLocaleDateString("fr")
+                    : "Calibration nécessaire"}
+                {!t.verified ? " · Modèle à vérifier" : ""}
+              </span>
+              {!dirtyP && p.active && (
+                <button
+                  onClick={() => {
+                    localStorage.setItem(defaultKey, p.id);
+                    tell("Profil par défaut sur ce poste.");
+                  }}
+                >
+                  Par défaut sur ce poste
+                </button>
+              )}
+              {tab === 0 && (
+                <>
+                  <span className="ml-auto">
+                    {missing ||
+                      (!blocked
+                        ? calibrated && t.verified
+                          ? "Prêt à imprimer"
+                          : "Essai sur papier conseillé"
+                        : "Vérifiez les réglages")}
+                  </span>
+                  <button
+                    disabled={blocked || output.busy}
+                    className="main"
+                    onClick={() => {
+                      if (
+                        (calibrated && t.verified) ||
+                        confirm(
+                          "Réglages non vérifiés. Utilisez d’abord du papier vierge. Continuer avec les données saisies ?",
+                        )
+                      )
+                        output.open("print");
+                    }}
+                  >
+                    <Printer size={16} />
+                    Imprimer
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+          <section>
+            {tab === 1 ? (
+              <TemplateEditor
+                key={t.id + t.version}
+                t={t}
+                p={p}
+                change={setT}
+                result={result}
+                test={() => settings.test(p)}
+                save={() =>
+                  output.run(async () => {
+                    const v = await api.post<Template>("/print/templates", t);
+                    templatesSet([
+                      ...templates.filter((a) => a.id !== v.id),
+                      v,
+                    ]);
+                    setT(v);
+                    tell("Modèle enregistré · v" + v.version);
+                  })
+                }
+              />
+            ) : (
+              <>
+                {tab === 2 && (
+                  <Calibration key={p.id + t.id + t.version} {...settings} />
+                )}
+                {tab === 0 && (
+                  <div className="bar">
+                    <button
+                      disabled={blocked || output.busy}
+                      onClick={() => output.open("preview")}
+                    >
+                      Aperçu PDF
+                    </button>
+                    <button
+                      disabled={blocked || output.busy}
+                      onClick={() => output.open("download")}
+                    >
+                      Télécharger PDF
+                    </button>
+                    <button onClick={() => settings.test(p)}>
+                      Impression test
+                    </button>
+                    {admin && (
+                      <button onClick={() => show(1)}>
+                        Ajuster les positions
+                      </button>
+                    )}
+                    <button
+                      className="ml-auto"
+                      onClick={() => {
+                        if (!(dirtyT || dirtyP) || discard())
+                          navigate("/impression", { replace: true });
+                      }}
+                    >
+                      Réinitialiser le formulaire
+                    </button>
+                  </div>
+                )}
+                {(!calibrated || hidden !== p.id + p.version) && (
+                  <p className="help">
+                    Taille réelle 100 % · Désactiver « Ajuster à la page » et le
+                    recto verso · {p.w} × {p.h} mm{" "}
+                    {p.w >= p.h ? "paysage" : "portrait"} ·{" "}
+                    {p.model || "Vérifier l’imprimante"} ·{" "}
+                    {p.tray || "Vérifier le bac"} · Bord {p.feed} · Face{" "}
+                    {p.face}
+                    {calibrated && (
+                      <button
+                        onClick={() => {
+                          hide(p.id + p.version);
+                          localStorage.setItem(
+                            "print.hideHelp",
+                            p.id + p.version,
+                          );
+                        }}
+                      >
+                        Masquer
+                      </button>
+                    )}
+                  </p>
+                )}
+                <Preview t={t} p={p} result={result} />
+                {admin && <Offsets {...settings} cancel={() => setP(savedP)} />}
+              </>
+            )}
+          </section>
+        </>
+      )}
+      {output.dialog}
     </div>
   );
 }

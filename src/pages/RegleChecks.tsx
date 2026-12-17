@@ -108,19 +108,7 @@ export function RegleChecks() {
   const totalVirements = regleChecks.filter(c => c.type === "Virement").reduce((s, c) => s + c.amount, 0);
 
   const handlePrint = (check: Check) => {
-    const account = bankAccounts.find(a => a.id === check.bankAccountId);
-    const bankName = account?.bankName || "";
-    const printState = {
-      bankType: bankName ? `${bankName} - ${check.type}` : undefined,
-      amount: String(check.amount),
-      payee: check.partnerName,
-      date: check.emissionDate,
-      dueDate: check.dueDate,
-      checkNumber: check.number,
-      type: check.type,
-    };
-    localStorage.setItem("printData", JSON.stringify(printState));
-    window.open("/impression", "_blank");
+    window.open("/impression?check=" + encodeURIComponent(check.id), "_blank", "noopener");
   };
 
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
